@@ -4,7 +4,7 @@
     <div class="card product-card h-100 shadow-sm border-0 rounded-4 overflow-hidden transition-hover position-relative">
         <a href="{% url 'product_detail' product.pk %}" class="product-card-main-link">
         <div class="position-relative overflow-hidden">
-            <img src="{{ product.image.url }}" class="card-img-top product-image" alt="{{ product.name }}">
+            <img src="{{ product.image_url }}" class="card-img-top product-image" alt="{{ product.name }}">
             {% if product.badge != 'NONE' %}
             <span class="position-absolute top-0 start-0 m-2 badge badge-{{ product.get_badge_color }}">
                 {{ product.get_badge_display }}

@@ -367,7 +367,8 @@ function updateActiveFiltersChips() {
     container.innerHTML = '';
     
     document.querySelectorAll('input[name="category"]:checked').forEach(cb => {
-        const labelText = document.querySelector(`label[for="${cb.id}"]`).textContent.trim();
+        const label = document.querySelector(`label[for="${cb.id}"]`);
+        const labelText = label ? label.textContent.trim() : cb.value;
         const chip = document.createElement('div');
         chip.className = 'filter-chip-premium';
         chip.innerHTML = `${labelText} <span class="remove-chip-btn" data-type="category" data-value="${cb.value}">&times;</span>`;
@@ -431,6 +432,11 @@ function fetchProducts(updateURL = true) {
     
     const params = new URLSearchParams();
     formData.forEach((value, key) => params.append(key, value));
+    const currentUrlParams = new URLSearchParams(window.location.search);
+    ['stone_type', 'color', 'badge'].forEach(extraKey => {
+        const val = currentUrlParams.get(extraKey);
+        if (val) params.set(extraKey, val);
+    });
     
     document.getElementById('loader').style.display = 'block';
     document.getElementById('products-container').style.opacity = 0.5;
@@ -438,19 +444,28 @@ function fetchProducts(updateURL = true) {
     fetch("{% url 'shop' %}?" + params.toString(), {
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
     })
-    .then(response => response.text())
+    .then(response => {
+        if (!response.ok) throw new Error('Failed to load products');
+        return response.text();
+    })
     .then(html => {
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
-        const newProducts = doc.getElementById('products-container').innerHTML;
+        const parsedProducts = doc.getElementById('products-container');
+        if (!parsedProducts) throw new Error('Unexpected response format');
         const container = document.getElementById('products-container');
-        container.innerHTML = newProducts;
+        container.innerHTML = parsedProducts.innerHTML;
         container.querySelectorAll('.product-grid-col').forEach(el => el.classList.add('fade-in'));
-        document.getElementById('loader').style.display = 'none';
-        container.style.opacity = 1;
         updateSidebarCheckboxes();
         if(updateURL) window.history.pushState({ path: window.location.pathname + '?' + params.toString() }, '', window.location.pathname + '?' + params.toString());
         updateActiveFiltersChips();
+    })
+    .catch(err => {
+        console.error('Shop filter error:', err);
+    })
+    .finally(() => {
+        document.getElementById('loader').style.display = 'none';
+        document.getElementById('products-container').style.opacity = 1;
     });
 }
 

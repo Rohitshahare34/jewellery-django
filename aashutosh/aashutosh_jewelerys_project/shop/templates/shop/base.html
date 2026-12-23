@@ -209,12 +209,6 @@
         {% block content %}{% endblock %}
     </main>
 
-    <!-- ======== WHATSAPP FLOAT ======== -->
-    <a href="https://wa.me/918668865990?text=Hi%20Aashutosh%20Jewellers,%20I'm%20interested%20in%20your%20products" 
-       class="whatsapp-float" target="_blank">
-        <i class="fab fa-whatsapp"></i>
-    </a>
-
     <!-- ======== FOOTER ======== -->
     <footer class="modern-footer" style="background: linear-gradient(135deg, #1a1a1a 0%, #2d2512 50%, #1a1a1a 100%); color: white; padding: 60px 0 30px;">
         <div class="container">
@@ -508,72 +502,9 @@
             });
         }
 
-        // Gold Rate Ticker Functionality
-        function initGoldTicker() {
-            const tickerContent = document.getElementById('gold-ticker');
-            if (!tickerContent) return;
-
-            // Simulated gold rates (in production, fetch from API)
-            const goldRates = {
-                'Gold 22K': 6250,
-                'Gold 24K': 6850,
-                'Silver': 78,
-                'Platinum': 3200
-            };
-
-            // Store previous rates for trend indicators
-            let previousRates = {...goldRates};
-
-            function updateTickerRates() {
-                // Simulate price fluctuations (±2%)
-                const updatedRates = {};
-                for (const [metal, basePrice] of Object.entries(goldRates)) {
-                    const fluctuation = (Math.random() - 0.5) * 0.04; // ±2%
-                    updatedRates[metal] = Math.round(basePrice * (1 + fluctuation));
-                }
-
-                // Generate ticker HTML with trend indicators
-                let tickerHTML = '';
-                for (const [metal, price] of Object.entries(updatedRates)) {
-                    const prevPrice = previousRates[metal];
-                    const trend = price > prevPrice ? 'up' : price < prevPrice ? 'down' : 'same';
-                    const trendIcon = trend === 'up' ? 'fa-arrow-up text-success' : 
-                                    trend === 'down' ? 'fa-arrow-down text-danger' : 
-                                    'fa-minus text-warning';
-                    
-                    tickerHTML += `<span class="ticker-item">${metal}: <strong>${price.toLocaleString('en-IN')}</strong> <i class="fas ${trendIcon}"></i></span>`;
-                }
-
-                // Add promotional messages
-                tickerHTML += `
-                    <span class="ticker-item">Today's Rates Updated Every 5 Minutes</span>
-                    <span class="ticker-item">Certified Jewellery | Best Prices</span>
-                    <span class="ticker-item">Visit Our Store in Akola</span>
-                    <span class="ticker-item">Free Making Charges This Month</span>
-                    <span class="ticker-item">Call: +91 8668865990 | +91 7058865990</span>
-                `;
-
-                // Duplicate content for seamless scrolling
-                const duplicatedHTML = tickerHTML + tickerHTML;
-                tickerContent.innerHTML = duplicatedHTML;
-                previousRates = updatedRates;
-            }
-
-            // Initial update
-            updateTickerRates();
-
-            // Update every 30 seconds (in production, use 5 minutes)
-            setInterval(updateTickerRates, 30000);
-
-            // Add keyboard accessibility
-            tickerContent.setAttribute('role', 'marquee');
-            tickerContent.setAttribute('aria-label', 'Live gold and silver rates scrolling ticker');
-        }
-
         // Initialize everything when DOM is ready
     document.addEventListener('DOMContentLoaded', function() {
         initDropdowns();
-        initGoldTicker();
 
         // Close mobile navbar when clicking outside
         const navbarCollapse = document.getElementById('navbarNav');
@@ -700,6 +631,24 @@
             }
         });
 
+        window.updateWishlistBadges = function(count) {
+            document.querySelectorAll('a[title="Wishlist"] .position-relative, a[title="Wishlist"].position-relative').forEach(wrapper => {
+                let badge = wrapper.querySelector('.cart-badge');
+                if (count > 0) {
+                    if (!badge) {
+                        badge = document.createElement('span');
+                        badge.className = 'position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger cart-badge';
+                        badge.style.fontSize = '0.6rem';
+                        badge.style.padding = '0.25em 0.5em';
+                        wrapper.appendChild(badge);
+                    }
+                    badge.textContent = count;
+                } else if (badge) {
+                    badge.remove();
+                }
+            });
+        };
+
         // Global document-level click delegation for wishlist toggling on any page
         document.addEventListener('click', function(e) {
             const btn = e.target.closest('.wishlist-btn-premium');
@@ -707,7 +656,9 @@
             
             e.preventDefault();
             e.stopPropagation();
+            if (btn.dataset.loading === 'true') return;
             const productId = btn.dataset.productId;
+            btn.dataset.loading = 'true';
             
             fetch(`/wishlist/toggle/${productId}/`, {
                 method: 'POST',
@@ -721,7 +672,10 @@
             .then(response => {
                 if (response.status === 401) {
                     window.location.href = "{% url 'login' %}";
-                    return;
+                    return null;
+                }
+                if (!response.ok) {
+                    throw new Error('Wishlist request failed');
                 }
                 return response.json();
             })
@@ -745,9 +699,15 @@
                             showWishlistToast("Removed from wishlist!");
                         }
                     }
+                    if (typeof data.wishlist_count === 'number') {
+                        window.updateWishlistBadges(data.wishlist_count);
+                    }
                 }
             })
-            .catch(err => console.error('Error toggling wishlist:', err));
+            .catch(err => console.error('Error toggling wishlist:', err))
+            .finally(() => {
+                btn.dataset.loading = 'false';
+            });
         });
 
         // Prevent dropdown from closing when clicking inside
@@ -861,7 +821,6 @@
             }
         }
     </style>
-    </script>
 
     <!-- Wishlist Toast Notification -->
     <div id="wishlist-toast" class="wishlist-toast-premium" style="display: none;">

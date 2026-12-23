@@ -558,11 +558,11 @@
 
             <!-- Wishlist Button -->
             <button id="wishlistBtn"
-                    class="btn {% if product in wishlist_items %}btn-danger{% else %}btn-outline-dark{% endif %} btn-wishlist-custom flex-grow-1"
+                    class="btn {% if in_wishlist or product.id in user_wishlist_ids %}btn-danger{% else %}btn-outline-dark{% endif %} btn-wishlist-custom flex-grow-1"
                     data-product-id="{{ product.id }}">
-              <i class="fas fa-heart fs-5 {% if product in wishlist_items %}text-danger{% endif %}"></i>
+              <i class="fas fa-heart fs-5 {% if in_wishlist or product.id in user_wishlist_ids %}text-white{% endif %}"></i>
               <span id="wishlistText">
-                {% if product in wishlist_items %}
+                {% if in_wishlist or product.id in user_wishlist_ids %}
                   In Wishlist
                 {% else %}
                   Add to Wishlist
@@ -935,7 +935,9 @@ document.addEventListener("DOMContentLoaded", function() {
   if (!wishlistBtn) return;
 
   wishlistBtn.addEventListener("click", function() {
+    if (wishlistBtn.disabled) return;
     const productId = this.dataset.productId;
+    wishlistBtn.disabled = true;
 
     fetch(`/wishlist/toggle/${productId}/`, {
       method: "POST",
@@ -947,25 +949,38 @@ document.addEventListener("DOMContentLoaded", function() {
       },
     })
     .then((response) => {
+      if (response.status === 401) {
+        window.location.href = "{% url 'login' %}?next={{ request.path|urlencode }}";
+        return null;
+      }
       if (!response.ok) throw new Error("Network error");
       return response.json();
     })
     .then((data) => {
+      if (!data) return;
       if (data.success) {
         if (data.added) {
           wishlistText.textContent = "In Wishlist";
           wishlistBtn.classList.remove("btn-outline-dark");
           wishlistBtn.classList.add("btn-danger");
-          wishlistBtn.querySelector("i").classList.add("text-danger");
+          wishlistBtn.querySelector("i").classList.add("text-white");
+          if (typeof showWishlistToast === "function") showWishlistToast("Added to wishlist!");
         } else {
           wishlistText.textContent = "Add to Wishlist";
           wishlistBtn.classList.remove("btn-danger");
           wishlistBtn.classList.add("btn-outline-dark");
-          wishlistBtn.querySelector("i").classList.remove("text-danger");
+          wishlistBtn.querySelector("i").classList.remove("text-white");
+          if (typeof showWishlistToast === "function") showWishlistToast("Removed from wishlist!");
+        }
+        if (typeof window.updateWishlistBadges === "function" && typeof data.wishlist_count === "number") {
+          window.updateWishlistBadges(data.wishlist_count);
         }
       }
     })
-    .catch((error) => console.error("Wishlist toggle error:", error));
+    .catch((error) => console.error("Wishlist toggle error:", error))
+    .finally(() => {
+      wishlistBtn.disabled = false;
+    });
   });
 });
 </script>

@@ -1,3 +1,5 @@
+from decimal import Decimal
+import math
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
@@ -12,7 +14,7 @@ def campaign_detail(request, slug):
     discount terms, and featured products.
     """
     campaign = get_object_or_404(Campaign, slug=slug)
-    featured_products = campaign.featured_products.all()
+    featured_products = campaign.featured_products.select_related('subcategory', 'subcategory__category').all()
     target_categories = campaign.target_categories.all()
     
     context = {
@@ -54,18 +56,25 @@ def validate_coupon_api(request):
     import json
     try:
         data = json.loads(request.body.decode('utf-8'))
-        code = data.get('code', '').strip().upper()
-        cart_total = float(data.get('cart_total', 0))
+        code = str(data.get('code', '')).strip().upper()
+        raw_total = data.get('cart_total', 0)
     except Exception:
         code = request.POST.get('code', '').strip().upper()
-        cart_total = float(request.POST.get('cart_total', 0))
+        raw_total = request.POST.get('cart_total', 0)
+
+    try:
+        cart_total = float(raw_total)
+        if not math.isfinite(cart_total) or cart_total < 0:
+            raise ValueError("Invalid cart total")
+    except (ValueError, TypeError):
+        return JsonResponse({'valid': False, 'message': 'Invalid cart total.'}, status=400)
 
     if not code:
         return JsonResponse({'valid': False, 'message': 'Please enter a valid coupon code.'}, status=400)
 
     try:
         coupon = PromotionalCoupon.objects.get(code=code)
-        valid, msg = coupon.is_valid(cart_total)
+        valid, msg = coupon.is_valid(Decimal(str(cart_total)))
         if valid:
             discount_amount = coupon.calculate_discount(cart_total)
             final_total = max(0, cart_total - discount_amount)

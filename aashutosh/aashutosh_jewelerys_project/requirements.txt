@@ -4,7 +4,7 @@ Pillow>=10.3.0
 python-decouple==3.8
 
 # === DATABASE SUPPORT ===
-# psycopg2-binary==2.9.9          # PostgreSQL connector
+psycopg2-binary==2.9.9          # PostgreSQL connector
 # mysqlclient==2.2.0              # MySQL connector
 dj-database-url==2.1.0          # Database URL parsing
 
@@ -14,9 +14,9 @@ django-storages==1.14.2         # Cloud storage support
 boto3==1.34.0                   # AWS S3 storage
 
 # === SECURITY & AUTHENTICATION ===
+django-allauth[socialaccount]==65.5.0  # Google OAuth & account auth
 django-cors-headers==4.3.1      # CORS headers
 bcrypt==4.1.2                   # Password hashing
-python-decouple==3.8            # Environment variables
 
 # === DEVELOPMENT TOOLS ===
 django-debug-toolbar==4.3.0     # Debugging toolbar

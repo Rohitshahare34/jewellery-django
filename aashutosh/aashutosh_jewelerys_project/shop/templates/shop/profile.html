@@ -474,10 +474,13 @@
               <i class="fas fa-comment-alt"></i>
               Contact Support
             </a>
-            <a href="{% url 'logout' %}" class="profile-nav-link logout-btn">
-              <i class="fas fa-sign-out-alt"></i>
-              Log Out
-            </a>
+            <form method="post" action="{% url 'logout' %}" class="m-0">
+              {% csrf_token %}
+              <button type="submit" class="profile-nav-link logout-btn w-100 border-0 bg-transparent text-start">
+                <i class="fas fa-sign-out-alt"></i>
+                Log Out
+              </button>
+            </form>
           </div>
         </div>
       </div>

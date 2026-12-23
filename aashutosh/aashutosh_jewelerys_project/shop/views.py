@@ -1,5 +1,11 @@
+from decimal import Decimal, InvalidOperation
+import math
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db.models import Q
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth import login, authenticate
+from django.contrib.auth.models import User
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib import messages
 from django.http import JsonResponse
@@ -10,6 +16,7 @@ from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth import update_session_auth_hash
 
 from .models import Product, Category, SubCategory, Wishlist, PopupMessage, Testimonial, Reel, MetalRate, SignatureCollection, SignatureCollectionItem
+from .upload_utils import validate_image_upload
 
 # ======================================================
 # LIVE RATES VIEW
@@ -65,31 +72,34 @@ def rate_calculator(request):
     if selected_metal and weight:
         try:
             weight = float(weight)
-            # Find selected rate in database
-            selected_rate = MetalRate.objects.filter(metal_type=selected_metal).first()
-            
-            if selected_rate:
-                base_price = selected_rate.rate_per_gram * weight
-                making_amount = 0
-                if selected_rate.show_making_charge:
-                    if selected_rate.making_type == 'FIXED':
-                        making_amount = selected_rate.making_charge * weight
-                    else:
-                        making_amount = base_price * (selected_rate.making_charge / 100)
+            if not math.isfinite(weight) or weight <= 0:
+                weight = None
+            else:
+                # Find selected rate in database
+                selected_rate = MetalRate.objects.filter(metal_type=selected_metal).first()
                 
-                subtotal = base_price + making_amount
-                gst_amount = (subtotal * selected_rate.gst_percentage / 100) if selected_rate.show_gst else 0
-                total_amount = subtotal + gst_amount
-                
-                breakdown = {
-                    'base_price': base_price,
-                    'making_amount': making_amount,
-                    'subtotal': subtotal,
-                    'gst_amount': gst_amount,
-                    'total_amount': total_amount
-                }
-        except Exception as e:
-            pass
+                if selected_rate:
+                    base_price = float(selected_rate.rate_per_gram) * weight
+                    making_amount = 0
+                    if selected_rate.show_making_charge:
+                        if selected_rate.making_type == 'FIXED':
+                            making_amount = float(selected_rate.making_charge) * weight
+                        else:
+                            making_amount = base_price * (float(selected_rate.making_charge) / 100.0)
+                    
+                    subtotal = base_price + making_amount
+                    gst_amount = (subtotal * (float(selected_rate.gst_percentage) / 100.0)) if selected_rate.show_gst else 0
+                    total_amount = subtotal + gst_amount
+                    
+                    breakdown = {
+                        'base_price': base_price,
+                        'making_amount': making_amount,
+                        'subtotal': subtotal,
+                        'gst_amount': gst_amount,
+                        'total_amount': total_amount
+                    }
+        except (ValueError, TypeError):
+            weight = None
             
     return render(request, 'shop/rate_calculator.html', {
         'metal_rates': metal_rates,
@@ -104,8 +114,8 @@ def rate_calculator(request):
 # HOME PAGE VIEW
 # ======================================================
 def home(request):
-    featured_products = Product.objects.filter(is_featured=True, in_stock=True)[:8]
-    new_arrivals = Product.objects.filter(badge='NEW', in_stock=True)[:6]
+    featured_products = Product.objects.select_related('subcategory', 'subcategory__category').filter(is_featured=True, in_stock=True)[:8]
+    new_arrivals = Product.objects.select_related('subcategory', 'subcategory__category').filter(badge='NEW', in_stock=True)[:6]
     categories = Category.objects.all()[:4]
     testimonials = Testimonial.objects.filter(is_approved=True)
     featured_subcategories = SubCategory.objects.filter(is_featured=True)
@@ -139,10 +149,10 @@ def home(request):
 # SHOP PAGE VIEW
 # ======================================================
 def shop_view(request):
-    products = Product.objects.filter(in_stock=True)
+    products = Product.objects.select_related('subcategory', 'subcategory__category').filter(in_stock=True)
 
     # Filters
-    category_filter = request.GET.getlist('category')
+    category_filter = [cid for cid in request.GET.getlist('category') if str(cid).isdigit()]
     stone_filter = request.GET.get('stone_type')
     color_filter = request.GET.get('color')
     badge_filter = request.GET.get('badge')
@@ -158,9 +168,19 @@ def shop_view(request):
     if badge_filter:
         products = products.filter(badge=badge_filter)
     if price_min:
-        products = products.filter(price__gte=price_min)
+        try:
+            min_dec = Decimal(price_min)
+            if min_dec >= 0:
+                products = products.filter(price__gte=min_dec)
+        except (InvalidOperation, ValueError, TypeError):
+            pass
     if price_max:
-        products = products.filter(price__lte=price_max)
+        try:
+            max_dec = Decimal(price_max)
+            if max_dec >= 0:
+                products = products.filter(price__lte=max_dec)
+        except (InvalidOperation, ValueError, TypeError):
+            pass
 
     # Sorting
     sort_by = request.GET.get('sort', 'newest')
@@ -207,7 +227,7 @@ def subcategory_products(request, subcategory_id):
     subcategory = get_object_or_404(SubCategory, id=subcategory_id)
     
     # Get all products under this subcategory
-    products = Product.objects.filter(subcategory=subcategory, in_stock=True)
+    products = Product.objects.select_related('subcategory', 'subcategory__category').filter(subcategory=subcategory, in_stock=True)
     
     context = {
         'subcategory': subcategory,
@@ -231,10 +251,15 @@ def product_detail(request, pk):
     category = subcategory.category if subcategory else None
 
     # Fetch related products from the same subcategory
-    related_products = Product.objects.filter(
+    related_products = Product.objects.select_related('subcategory', 'subcategory__category').filter(
         subcategory=subcategory,
         in_stock=True
     ).exclude(pk=pk)[:4]
+
+    in_wishlist = (
+        request.user.is_authenticated
+        and Wishlist.objects.filter(user=request.user, product=product).exists()
+    )
 
     context = {
         'product': product,
@@ -242,6 +267,7 @@ def product_detail(request, pk):
         'subcategory': subcategory,
         'category': category,
         'related_products': related_products,
+        'in_wishlist': in_wishlist,
     }
     return render(request, 'shop/product_detail.html', context)
 
@@ -250,10 +276,17 @@ def product_detail(request, pk):
 # SEARCH
 # ======================================================
 def search(request):
-    query = request.GET.get('q', '')
+    query = request.GET.get('q', '').strip()
     results = []
     if query:
-        results = Product.objects.filter(name__icontains=query, in_stock=True)
+        results = Product.objects.select_related('subcategory', 'subcategory__category').filter(
+            Q(name__icontains=query)
+            | Q(description__icontains=query)
+            | Q(collection__icontains=query)
+            | Q(subcategory__name__icontains=query)
+            | Q(subcategory__category__name__icontains=query),
+            in_stock=True,
+        ).distinct()
     return render(request, 'shop/search_results.html', {'query': query, 'results': results})
 
 
@@ -280,20 +313,6 @@ def profile_view(request):
         'wishlist_items': wishlist_items,
     }
     return render(request, 'shop/profile.html', context)
-
-
-@require_POST
-def toggle_wishlist(request, product_id):
-    product = get_object_or_404(Product, id=product_id)
-    wishlist_item, created = Wishlist.objects.get_or_create(
-        user=request.user, product=product
-    )
-    if not created:
-        wishlist_item.delete()
-        in_wishlist = False
-    else:
-        in_wishlist = True
-    return JsonResponse({'in_wishlist': in_wishlist})
 
 
 # ======================================================
@@ -343,7 +362,7 @@ def contact(request):
 
 def category_products(request, id):
     category = get_object_or_404(Category, id=id)
-    products = Product.objects.filter(subcategory__category=category)
+    products = Product.objects.select_related('subcategory', 'subcategory__category').filter(subcategory__category=category, in_stock=True)
     return render(request, 'shop/category_products.html', {
         'category': category,
         'products': products,
@@ -351,7 +370,7 @@ def category_products(request, id):
 
 def all_products(request):
     """Display all available products across all categories and subcategories."""
-    products = Product.objects.filter(in_stock=True).order_by('-created_at')
+    products = Product.objects.select_related('subcategory', 'subcategory__category').filter(in_stock=True).order_by('-created_at')
     categories = Category.objects.all()
 
     context = {
@@ -359,28 +378,6 @@ def all_products(request):
         'categories': categories,
     }
     return render(request, 'shop/all_products.html', context)
-
-
-def profile_edit(request):
-    """
-    Allow users to edit their username and email.
-    """
-    user = request.user
-
-    if request.method == 'POST':
-        username = request.POST.get('username')
-        email = request.POST.get('email')
-
-        # Update fields
-        user.username = username
-        user.email = email
-        user.save()
-
-        messages.success(request, "Profile updated successfully!")
-        return redirect('profile')
-
-    context = {'user': user}
-    return render(request, 'shop/profile_edit.html', context)
 
 
 @login_required
@@ -391,11 +388,21 @@ def edit_profile_view(request):
     user = request.user
 
     if request.method == 'POST':
-        username = request.POST.get('username')
-        email = request.POST.get('email')
+        username = request.POST.get('username', '').strip()
+        email = request.POST.get('email', '').strip()
 
         if not username or not email:
             messages.error(request, "Username and email cannot be empty.")
+            return redirect('edit_profile')
+
+        try:
+            validate_email(email)
+        except ValidationError:
+            messages.error(request, "Please enter a valid email address.")
+            return redirect('edit_profile')
+
+        if User.objects.filter(username__iexact=username).exclude(pk=user.pk).exists():
+            messages.error(request, "That username is already taken. Please choose another.")
             return redirect('edit_profile')
 
         # Update and save
@@ -431,8 +438,13 @@ def change_password_view(request):
 
 def wishlist_toggle(request, product_id):
     if request.method == "POST":
+        is_ajax = (
+            request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            or request.headers.get('Content-Type') == 'application/json'
+            or 'application/json' in request.META.get('HTTP_ACCEPT', '')
+        )
         if not request.user.is_authenticated:
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.headers.get('Content-Type') == 'application/json' or 'application/json' in request.META.get('HTTP_ACCEPT', ''):
+            if is_ajax:
                 return JsonResponse({"success": False, "message": "Authentication required"}, status=401)
             return redirect('login')
 
@@ -443,15 +455,17 @@ def wishlist_toggle(request, product_id):
 
         if not created:
             wishlist_item.delete()
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.headers.get('Content-Type') == 'application/json' or 'application/json' in request.META.get('HTTP_ACCEPT', ''):
-                return JsonResponse({"success": True, "added": False, "status": "removed"})
+            wishlist_count = Wishlist.objects.filter(user=request.user, product__isnull=False).count()
+            if is_ajax:
+                return JsonResponse({"success": True, "added": False, "status": "removed", "wishlist_count": wishlist_count})
             return redirect('wishlist')
         else:
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.headers.get('Content-Type') == 'application/json' or 'application/json' in request.META.get('HTTP_ACCEPT', ''):
-                return JsonResponse({"success": True, "added": True, "status": "added"})
+            wishlist_count = Wishlist.objects.filter(user=request.user, product__isnull=False).count()
+            if is_ajax:
+                return JsonResponse({"success": True, "added": True, "status": "added", "wishlist_count": wishlist_count})
             return redirect('wishlist')
 
-    return JsonResponse({"success": False, "message": "Invalid request"})
+    return JsonResponse({"success": False, "message": "Method not allowed"}, status=405)
 
 @login_required
 def wishlist_view(request):
@@ -501,7 +515,9 @@ def get_metal_prices(request):
         response_data['gold']['last_updated'] = last_updated
         response_data['silver']['last_updated'] = last_updated
             
-        return JsonResponse(response_data)
+        response = JsonResponse(response_data)
+        response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        return response
         
     except Exception as e:
         return JsonResponse({
@@ -524,10 +540,10 @@ def refresh_metal_prices(request):
 @require_POST
 def submit_testimonial(request):
     """Saves submitted customer feedback to database and returns JSON."""
-    name = request.POST.get('name', '').strip()
+    name = request.POST.get('name', '').strip()[:100]
     rating = request.POST.get('rating', '5')
-    message = request.POST.get('message', '').strip()
-    designation = request.POST.get('designation', '').strip()
+    message = request.POST.get('message', '').strip()[:2000]
+    designation = request.POST.get('designation', '').strip()[:100]
 
     if not designation:
         designation = 'Verified Buyer'
@@ -539,10 +555,15 @@ def submit_testimonial(request):
         rating = int(rating)
         if rating < 1 or rating > 5:
             rating = 5
-    except ValueError:
+    except (ValueError, TypeError):
         rating = 5
 
     image = request.FILES.get('image')
+    if image:
+        try:
+            validate_image_upload(image)
+        except ValidationError as exc:
+            return JsonResponse({'success': False, 'error': exc.messages[0]}, status=400)
 
     testimonial = Testimonial.objects.create(
         name=name,

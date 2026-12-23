@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from .models import Campaign, PromotionalCoupon
 
 
@@ -147,46 +148,62 @@ class CampaignAdmin(admin.ModelAdmin):
 
     def desktop_hero_preview(self, obj):
         if not obj or not (obj.hero_desktop_image or obj.hero_desktop_video):
-            return format_html('<span style="color: #888;">No Desktop Hero media uploaded yet. Recommended: 1920×960 px (~2:1 aspect ratio)</span>')
+            return mark_safe('<span style="color: #888;">No Desktop Hero media uploaded yet. Recommended: 1920×960 px (~2:1 aspect ratio)</span>')
         
-        media_html = ""
         if obj.hero_desktop_media_type == 'VIDEO' and obj.hero_desktop_video:
-            media_html = f'<video src="{obj.hero_desktop_video.url}" controls muted style="width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px;"></video>'
+            media_html = format_html(
+                '<video src="{}" controls muted style="width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px;"></video>',
+                obj.hero_desktop_video.url,
+            )
         elif obj.hero_desktop_image:
-            media_html = f'<img src="{obj.hero_desktop_image.url}" style="width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px;" />'
+            media_html = format_html(
+                '<img src="{}" style="width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px;" />',
+                obj.hero_desktop_image.url,
+            )
+        else:
+            media_html = ""
             
         return format_html(
             '<div style="background: #151515; padding: 12px; border-radius: 10px; border: 1px solid #d4af37; max-width: 420px;">'
             '<div style="color: #ffd700; font-weight: bold; font-size: 0.85rem; margin-bottom: 6px;">💻 DESKTOP HERO PREVIEW <span style="background: #28a745; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; float: right;">✓ Good fit</span></div>'
-            f'{media_html}'
+            '{}'
             '<div style="color: #aaa; font-size: 0.75rem; margin-top: 6px;">Target Container: Full Width (calc(111.11vh + 80px)) | Aspect Ratio: ~16:9 - 21:9</div>'
-            '</div>'
+            '</div>',
+            media_html,
         )
     desktop_hero_preview.short_description = "Desktop Hero Preview & Dimensions"
 
     def mobile_hero_preview(self, obj):
         if not obj or not (obj.hero_mobile_image or obj.hero_mobile_video):
-            return format_html('<span style="color: #888;">No Mobile Hero media uploaded yet. Recommended: 1080×1350 px (~4:5 portrait aspect ratio)</span>')
+            return mark_safe('<span style="color: #888;">No Mobile Hero media uploaded yet. Recommended: 1080×1350 px (~4:5 portrait aspect ratio)</span>')
         
-        media_html = ""
         if obj.hero_mobile_media_type == 'VIDEO' and obj.hero_mobile_video:
-            media_html = f'<video src="{obj.hero_mobile_video.url}" controls muted style="width: 100%; max-height: 220px; object-fit: cover; border-radius: 8px;"></video>'
+            media_html = format_html(
+                '<video src="{}" controls muted style="width: 100%; max-height: 220px; object-fit: cover; border-radius: 8px;"></video>',
+                obj.hero_mobile_video.url,
+            )
         elif obj.hero_mobile_image:
-            media_html = f'<img src="{obj.hero_mobile_image.url}" style="width: 100%; max-height: 220px; object-fit: cover; border-radius: 8px;" />'
+            media_html = format_html(
+                '<img src="{}" style="width: 100%; max-height: 220px; object-fit: cover; border-radius: 8px;" />',
+                obj.hero_mobile_image.url,
+            )
+        else:
+            media_html = ""
             
         return format_html(
             '<div style="background: #151515; padding: 12px; border-radius: 10px; border: 1px solid #d4af37; max-width: 220px;">'
             '<div style="color: #ffd700; font-weight: bold; font-size: 0.85rem; margin-bottom: 6px;">📱 MOBILE HERO PREVIEW <span style="background: #28a745; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; float: right;">✓ Good fit</span></div>'
-            f'{media_html}'
+            '{}'
             '<div style="color: #aaa; font-size: 0.75rem; margin-top: 6px;">Target Container: Full Screen (calc(100vh + 80px)) | Aspect Ratio: ~4:5 - 9:16</div>'
-            '</div>'
+            '</div>',
+            media_html,
         )
     mobile_hero_preview.short_description = "Mobile Hero Preview & Dimensions"
 
     def is_active_badge(self, obj):
         if obj.is_currently_active():
-            return format_html('<span style="background-color: #28a745; color: white; padding: 4px 8px; border-radius: 4px; font-weight: bold;">LIVE</span>')
-        return format_html('<span style="background-color: #6c757d; color: white; padding: 4px 8px; border-radius: 4px;">INACTIVE</span>')
+            return format_html('<span style="background-color: {}; color: white; padding: 4px 8px; border-radius: 4px; font-weight: bold;">{}</span>', '#28a745', 'LIVE')
+        return format_html('<span style="background-color: {}; color: white; padding: 4px 8px; border-radius: 4px;">{}</span>', '#6c757d', 'INACTIVE')
     is_active_badge.short_description = "Status"
 
 

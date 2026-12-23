@@ -1,6 +1,27 @@
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.urls import reverse
+from .upload_utils import SafeUploadPath, validate_image_upload, validate_video_upload
+
+
+def _to_decimal(value, default=Decimal('0')):
+    """Convert numeric/string values safely to finite Decimal."""
+    if value is None or value == '':
+        return default
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+        if not dec.is_finite():
+            return default
+        return dec
+    except (InvalidOperation, ValueError, TypeError):
+        return default
+
+
+def _quantize_money(value):
+    """Round monetary Decimal to 2 decimal places."""
+    return _to_decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
 # -----------------------------
@@ -8,7 +29,13 @@ from django.urls import reverse
 # -----------------------------
 class Category(models.Model):
     name = models.CharField(max_length=100, blank=True, null=True)
-    image = models.ImageField(upload_to='categories/', blank=True, null=True)
+    image = models.ImageField(
+        upload_to=SafeUploadPath('categories'),
+        max_length=255,
+        blank=True,
+        null=True,
+        validators=[validate_image_upload],
+    )
     sort_order = models.IntegerField(default=0, help_text="Order of display (lower numbers first)")
 
     class Meta:
@@ -35,7 +62,13 @@ class Category(models.Model):
 class SubCategory(models.Model):
     category = models.ForeignKey(Category, related_name='subcategories', on_delete=models.SET_NULL, blank=True, null=True)
     name = models.CharField(max_length=100, blank=True, null=True)
-    image = models.ImageField(upload_to='subcategory_images/', blank=True, null=True)
+    image = models.ImageField(
+        upload_to=SafeUploadPath('subcategory_images'),
+        max_length=255,
+        blank=True,
+        null=True,
+        validators=[validate_image_upload],
+    )
     is_featured = models.BooleanField(default=False, help_text="Show in 'Recommended for you' section")
     sort_order = models.IntegerField(default=0, help_text="Order of display (lower numbers first)")
 
@@ -139,9 +172,15 @@ class Product(models.Model):
         blank=True,
         related_name="jewellery_items"
     )
-    price = models.DecimalField(max_digits=10, decimal_places=2, default=0, blank=True, null=True)
+    price = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
-    image = models.ImageField(upload_to='jewellery/', blank=True, null=True)
+    image = models.ImageField(
+        upload_to=SafeUploadPath('jewellery'),
+        max_length=255,
+        blank=True,
+        null=True,
+        validators=[validate_image_upload],
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     is_featured = models.BooleanField(default=False)
@@ -199,13 +238,13 @@ class Product(models.Model):
 
     # --- Price Breakdown ---
     # Keep both metal value fields — only one will usually be non-zero depending on metal_type
-    gold_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
-    silver_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
-    platinum_value = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True, null=True)
+    gold_value = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
+    silver_value = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
+    platinum_value = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
 
-    stone_value = models.DecimalField(max_digits=10, decimal_places=2, default=0, blank=True, null=True)
+    stone_value = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
     making_per_gram = models.DecimalField(
-        max_digits=10,
+        max_digits=12,
         decimal_places=2,
         default=0,
         blank=True,
@@ -213,8 +252,8 @@ class Product(models.Model):
         verbose_name="Making Charge Per Gram (₹/g)",
         help_text="Making charges per gram in ₹. Enter manually for Gold, Silver, and Platinum products."
     )
-    making_charges = models.DecimalField(max_digits=10, decimal_places=2, default=0, blank=True, null=True)
-    gst = models.DecimalField(max_digits=10, decimal_places=2, default=0, blank=True, null=True)
+    making_charges = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
+    gst = models.DecimalField(max_digits=14, decimal_places=2, default=0, blank=True, null=True)
 
     # --- Auto Total ---
     is_manual_price = models.BooleanField(
@@ -243,6 +282,22 @@ class Product(models.Model):
     def __str__(self):
         return self.name or "Unnamed Product"
 
+    def clean(self):
+        super().clean()
+        non_negative_fields = (
+            'gross_weight', 'net_weight', 'gold_weight', 'silver_weight',
+            'platinum_weight', 'diamond_weight', 'gold_value', 'silver_value',
+            'platinum_value', 'stone_value', 'making_per_gram', 'making_charges',
+            'gst', 'price',
+        )
+        errors = {}
+        for field_name in non_negative_fields:
+            val = getattr(self, field_name, None)
+            if val is not None and _to_decimal(val) < Decimal('0'):
+                errors[field_name] = "Value cannot be negative."
+        if errors:
+            raise ValidationError(errors)
+
     def recalculate_price(self, save=False):
         """
         Recalculates metal value, making charges, gst, and total price.
@@ -251,86 +306,109 @@ class Product(models.Model):
           2. GST (3%) = Taxable Amount * (gst_percentage / 100)
           3. Total Estimated Price = Taxable Amount + GST
         """
-        weight = float(self.net_weight or self.gross_weight or self.gold_weight or self.silver_weight or self.platinum_weight or 0)
+        weight = (
+            _to_decimal(self.net_weight)
+            or _to_decimal(self.gross_weight)
+            or _to_decimal(self.gold_weight)
+            or _to_decimal(self.silver_weight)
+            or _to_decimal(self.platinum_weight)
+            or Decimal('0')
+        )
+        if weight < Decimal('0'):
+            weight = Decimal('0')
 
         # 1. Determine Making Charges (Check manual making_per_gram first, then manual making_charges, then rate default)
-        manual_making_per_gram = float(self.making_per_gram or 0)
-        manual_making_charges = float(self.making_charges or 0)
+        manual_making_per_gram = _to_decimal(self.making_per_gram)
+        manual_making_charges = _to_decimal(self.making_charges)
 
-        if manual_making_per_gram > 0:
-            self.making_charges = manual_making_per_gram * weight
-        elif manual_making_charges > 0:
-            # Keep manually entered making_charges
-            pass
+        if manual_making_per_gram > Decimal('0'):
+            self.making_charges = _quantize_money(manual_making_per_gram * weight)
+        elif manual_making_charges > Decimal('0'):
+            self.making_charges = _quantize_money(manual_making_charges)
 
         rate = None
         if self.metal_type == 'GOLD':
             purity_code = f"GOLD_{self.gold_purity}" if self.gold_purity else "GOLD_22K"
             try:
                 rate = MetalRate.objects.get(metal_type=purity_code)
-            except Exception:
+            except MetalRate.DoesNotExist:
                 pass
         elif self.metal_type == 'SILVER':
             purity_code = f"SILVER_{self.silver_purity}" if self.silver_purity else "SILVER"
             try:
                 rate = MetalRate.objects.get(metal_type=purity_code)
-            except Exception:
+            except MetalRate.DoesNotExist:
                 try:
                     rate = MetalRate.objects.get(metal_type='SILVER')
-                except Exception:
+                except MetalRate.DoesNotExist:
                     pass
         elif self.metal_type == 'PLATINUM':
             purity_code = f"PLATINUM_{self.platinum_purity}" if self.platinum_purity else "PLATINUM"
             try:
                 rate = MetalRate.objects.get(metal_type=purity_code)
-            except Exception:
+            except MetalRate.DoesNotExist:
                 pass
 
         # 2. Determine Metal Value
         if self.is_manual_price:
-            metal_value = float((self.gold_value or 0) + (self.silver_value or 0) + (self.platinum_value or 0))
+            metal_value = (
+                _to_decimal(self.gold_value)
+                + _to_decimal(self.silver_value)
+                + _to_decimal(self.platinum_value)
+            )
         else:
             if rate and rate.rate_per_gram:
-                metal_value = float(rate.rate_per_gram) * weight
+                metal_value = _quantize_money(_to_decimal(rate.rate_per_gram) * weight)
                 if self.metal_type == 'GOLD':
                     self.gold_value = metal_value
-                    self.silver_value = 0
-                    self.platinum_value = 0
+                    self.silver_value = Decimal('0.00')
+                    self.platinum_value = Decimal('0.00')
                 elif self.metal_type == 'SILVER':
                     self.silver_value = metal_value
-                    self.gold_value = 0
-                    self.platinum_value = 0
+                    self.gold_value = Decimal('0.00')
+                    self.platinum_value = Decimal('0.00')
                 elif self.metal_type == 'PLATINUM':
                     self.platinum_value = metal_value
-                    self.gold_value = 0
-                    self.silver_value = 0
+                    self.gold_value = Decimal('0.00')
+                    self.silver_value = Decimal('0.00')
             else:
-                metal_value = float((self.gold_value or 0) + (self.silver_value or 0) + (self.platinum_value or 0))
+                metal_value = (
+                    _to_decimal(self.gold_value)
+                    + _to_decimal(self.silver_value)
+                    + _to_decimal(self.platinum_value)
+                )
 
             # Calculate making charge from rate IF not manually specified by product
-            if manual_making_per_gram <= 0 and manual_making_charges <= 0:
+            if manual_making_per_gram <= Decimal('0') and manual_making_charges <= Decimal('0'):
                 if rate and rate.making_charge:
+                    rate_making = _to_decimal(rate.making_charge)
                     if rate.making_type == 'FIXED':
-                        self.making_charges = float(rate.making_charge) * weight
+                        self.making_charges = _quantize_money(rate_making * weight)
                     else:
-                        self.making_charges = (metal_value * float(rate.making_charge)) / 100.0
+                        self.making_charges = _quantize_money((metal_value * rate_making) / Decimal('100'))
 
         # 3. Calculate GST and Total Price using exact client formula:
-        stone_val = float(self.stone_value or 0)
-        making_val = float(self.making_charges or 0)
+        stone_val = _to_decimal(self.stone_value)
+        making_val = _to_decimal(self.making_charges)
         taxable_amount = metal_value + stone_val + making_val
 
-        gst_percentage = float(rate.gst_percentage) if (rate and rate.gst_percentage) else 3.0
+        gst_percentage = _to_decimal(rate.gst_percentage, Decimal('3.0')) if (rate and rate.gst_percentage) else Decimal('3.0')
 
-        # If manual price and manual GST is given (>0), keep manual GST, else auto-calculate GST
-        if self.is_manual_price and self.gst and float(self.gst) > 0:
-            calculated_gst = float(self.gst)
+        # If manual price and no breakdown fields are populated, keep direct manual price
+        existing_manual_gst = _to_decimal(self.gst)
+        existing_manual_price = _to_decimal(self.price)
+        if self.is_manual_price and taxable_amount == Decimal('0') and existing_manual_gst == Decimal('0') and existing_manual_price > Decimal('0'):
+            self.total_price = _quantize_money(existing_manual_price)
+            self.price = self.total_price
         else:
-            calculated_gst = (taxable_amount * gst_percentage) / 100.0
-            self.gst = calculated_gst
+            if self.is_manual_price and existing_manual_gst > Decimal('0'):
+                calculated_gst = _quantize_money(existing_manual_gst)
+            else:
+                calculated_gst = _quantize_money((taxable_amount * gst_percentage) / Decimal('100'))
+                self.gst = calculated_gst
 
-        self.total_price = taxable_amount + calculated_gst
-        self.price = self.total_price
+            self.total_price = _quantize_money(taxable_amount + calculated_gst)
+            self.price = self.total_price
 
         if save:
             if not self.pk:
@@ -344,6 +422,40 @@ class Product(models.Model):
         """
         self.recalculate_price(save=False)
         super().save(*args, **kwargs)
+
+    @property
+    def purity(self):
+        """Return active purity string for display in cards and quick view."""
+        if self.metal_type == 'GOLD':
+            return self.gold_purity or ''
+        if self.metal_type == 'SILVER':
+            return self.get_silver_purity_display() if self.silver_purity else ''
+        if self.metal_type == 'PLATINUM':
+            return self.get_platinum_purity_display() if self.platinum_purity else ''
+        return ''
+
+    @property
+    def weight(self):
+        """Return primary display weight in grams."""
+        for w in (self.net_weight, self.gross_weight, self.gold_weight, self.silver_weight, self.platinum_weight):
+            if w and _to_decimal(w) > Decimal('0'):
+                return w
+        return Decimal('0')
+
+    @property
+    def effective_gross_weight(self):
+        if self.gross_weight and _to_decimal(self.gross_weight) > Decimal('0'):
+            return self.gross_weight
+        return self.weight
+
+    @property
+    def effective_net_weight(self):
+        if self.net_weight and _to_decimal(self.net_weight) > Decimal('0'):
+            return self.net_weight
+        for w in (self.gold_weight, self.silver_weight, self.platinum_weight, self.gross_weight):
+            if w and _to_decimal(w) > Decimal('0'):
+                return w
+        return Decimal('0')
 
     @property
     def effective_making_per_gram(self):
@@ -380,7 +492,11 @@ class Product(models.Model):
 # -----------------------------
 class ProductImage(models.Model):
     product = models.ForeignKey(Product, related_name='images', on_delete=models.CASCADE)
-    image = models.ImageField(upload_to='jewellery/gallery/')
+    image = models.ImageField(
+        upload_to=SafeUploadPath('jewellery/gallery'),
+        max_length=255,
+        validators=[validate_image_upload],
+    )
     alt_text = models.CharField(max_length=255, blank=True, null=True)
 
     class Meta:
@@ -576,6 +692,16 @@ class MetalRate(models.Model):
         if batch:
             Product.objects.bulk_update(batch, derived_fields, batch_size=batch_size)
 
+    def clean(self):
+        super().clean()
+        errors = {}
+        for field_name in ('purity', 'rate_per_gram', 'making_charge', 'gst_percentage'):
+            val = getattr(self, field_name, None)
+            if val is not None and _to_decimal(val) < Decimal('0'):
+                errors[field_name] = "Value cannot be negative."
+        if errors:
+            raise ValidationError(errors)
+
     def save(self, *args, **kwargs):
         with transaction.atomic():
             super().save(*args, **kwargs)
@@ -591,7 +717,7 @@ class MetalRate(models.Model):
 class PopupMessage(models.Model):
     title = models.CharField(max_length=255, blank=True, null=True)
     message = models.TextField(blank=True, null=True)
-    poster_image = models.ImageField(upload_to='popup_posters/', blank=True, null=True, help_text="Upload discount poster image")
+    poster_image = models.ImageField(upload_to=SafeUploadPath('popup_posters'), max_length=255, blank=True, null=True, help_text="Upload discount poster image", validators=[validate_image_upload])
     status = models.BooleanField(default=True)
     show_on_refresh = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -632,7 +758,7 @@ class Testimonial(models.Model):
     rating = models.PositiveIntegerField(default=5, blank=True, null=True)
     message = models.TextField(blank=True, null=True)
     designation = models.CharField(max_length=100, blank=True, default="Verified Buyer")
-    image = models.ImageField(upload_to='testimonials/', blank=True, null=True, help_text="Optional product/customer image uploaded with feedback")
+    image = models.ImageField(upload_to=SafeUploadPath('testimonials'), max_length=255, blank=True, null=True, help_text="Optional product/customer image uploaded with feedback", validators=[validate_image_upload])
     created_at = models.DateTimeField(auto_now_add=True)
     is_approved = models.BooleanField(default=True)
 
@@ -666,7 +792,7 @@ class SignatureCollectionItem(models.Model):
     collection = models.ForeignKey(SignatureCollection, related_name='items', on_delete=models.CASCADE)
     title = models.CharField(max_length=200, blank=True, null=True, help_text="Item title")
     description = models.TextField(blank=True, null=True, help_text="Short description for this item")
-    image = models.ImageField(upload_to='signature_collection/', blank=True, null=True, help_text="Image for this signature collection item")
+    image = models.ImageField(upload_to=SafeUploadPath('signature_collection'), max_length=255, blank=True, null=True, help_text="Image for this signature collection item", validators=[validate_image_upload])
     sort_order = models.IntegerField(default=0, help_text="Order of display (lower numbers first)")
     is_active = models.BooleanField(default=True)
 
@@ -679,7 +805,7 @@ class SignatureCollectionItem(models.Model):
     def image_url(self):
         if self.image:
             return self.image.url
-        return '/static/img/no-image.png'
+        return '/static/shop/images/placeholder.jpg'
 
 
 # -----------------------------
@@ -687,8 +813,8 @@ class SignatureCollectionItem(models.Model):
 # -----------------------------
 class Reel(models.Model):
     title = models.CharField(max_length=200, blank=True)
-    video = models.FileField(upload_to='reels/', blank=True, null=True)
-    cover_image = models.ImageField(upload_to='reels/covers/', blank=True, null=True)
+    video = models.FileField(upload_to=SafeUploadPath('reels'), max_length=255, blank=True, null=True, validators=[validate_video_upload])
+    cover_image = models.ImageField(upload_to=SafeUploadPath('reels/covers'), max_length=255, blank=True, null=True, validators=[validate_image_upload])
     created_at = models.DateTimeField(auto_now_add=True)
     is_active = models.BooleanField(default=True)
 

@@ -2,6 +2,7 @@ from django.db import models
 from django.utils import timezone
 from django.utils.text import slugify
 from shop.models import Product, Category
+from shop.upload_utils import SafeUploadPath, validate_image_upload, validate_video_upload
 
 
 class Campaign(models.Model):
@@ -34,12 +35,12 @@ class Campaign(models.Model):
     
     theme_style = models.CharField(max_length=30, choices=THEME_CHOICES, default='GOLD', help_text="Visual accent theme for promotional components.")
     
-    banner_image = models.ImageField(upload_to='campaigns/banners/', blank=True, null=True, help_text="Hero banner graphic for campaign landing section")
+    banner_image = models.ImageField(upload_to=SafeUploadPath('campaigns/banners'), max_length=255, blank=True, null=True, help_text="Hero banner graphic for campaign landing section", validators=[validate_image_upload])
     
     # Popup Modal Media Options
     popup_media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES, default='IMAGE', help_text="Display Photo or Video in popup modal")
-    popup_image = models.ImageField(upload_to='campaigns/popups/', blank=True, null=True, help_text="Special popup modal banner image")
-    popup_video = models.FileField(upload_to='campaigns/popup_videos/', blank=True, null=True, help_text="Special popup modal video (MP4 format)")
+    popup_image = models.ImageField(upload_to=SafeUploadPath('campaigns/popups'), max_length=255, blank=True, null=True, help_text="Special popup modal banner image", validators=[validate_image_upload])
+    popup_video = models.FileField(upload_to=SafeUploadPath('campaigns/popup_videos'), max_length=255, blank=True, null=True, help_text="Special popup modal video (MP4 format)", validators=[validate_video_upload])
     
     promo_code = models.CharField(max_length=50, blank=True, null=True, help_text="Featured promotional code (e.g., FESTIVE15)")
     discount_label = models.CharField(max_length=100, blank=True, null=True, default="", help_text="Discount badge text")
@@ -57,8 +58,8 @@ class Campaign(models.Model):
     
     # Floating Widget Media Options (Video or Photo)
     floating_media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES, default='VIDEO', help_text="Display Video or Photo in floating widget")
-    floating_image = models.ImageField(upload_to='campaigns/floating_images/', blank=True, null=True, help_text="Floating widget photo/image")
-    floating_video = models.FileField(upload_to='campaigns/videos/', blank=True, null=True, help_text="Short promotional video/reel (MP4 format)")
+    floating_image = models.ImageField(upload_to=SafeUploadPath('campaigns/floating_images'), max_length=255, blank=True, null=True, help_text="Floating widget photo/image", validators=[validate_image_upload])
+    floating_video = models.FileField(upload_to=SafeUploadPath('campaigns/videos'), max_length=255, blank=True, null=True, help_text="Short promotional video/reel (MP4 format)", validators=[validate_video_upload])
     floating_video_title = models.CharField(max_length=150, blank=True, null=True, default="", help_text="Floating video reel title")
     
     # Inline Card Options
@@ -68,9 +69,9 @@ class Campaign(models.Model):
     ]
     inline_card_position = models.CharField(max_length=10, choices=INLINE_POSITION_CHOICES, default='ABOVE', help_text="Choose whether inline card shows Above or Below Signature Collections section")
     inline_media_type = models.CharField(max_length=10, choices=INLINE_MEDIA_CHOICES, default='NONE', help_text="Display Photo, Video, or Text-only inside inline campaign card")
-    inline_image = models.ImageField(upload_to='campaigns/inline_images/', blank=True, null=True, help_text="Inline card photo/image (Recommended aspect ratio ~4:3)")
-    inline_video = models.FileField(upload_to='campaigns/inline_videos/', blank=True, null=True, help_text="Inline card video (MP4 format)")
-    card_background_image = models.ImageField(upload_to='campaigns/card_bg/', blank=True, null=True, help_text="Optional background image for the inline campaign banner box")
+    inline_image = models.ImageField(upload_to=SafeUploadPath('campaigns/inline_images'), max_length=255, blank=True, null=True, help_text="Inline card photo/image (Recommended aspect ratio ~4:3)", validators=[validate_image_upload])
+    inline_video = models.FileField(upload_to=SafeUploadPath('campaigns/inline_videos'), max_length=255, blank=True, null=True, help_text="Inline card video (MP4 format)", validators=[validate_video_upload])
+    card_background_image = models.ImageField(upload_to=SafeUploadPath('campaigns/card_bg'), max_length=255, blank=True, null=True, help_text="Optional background image for the inline campaign banner box", validators=[validate_image_upload])
     
     # --- Hero Section Override Options ---
     HERO_DISPLAY_CHOICES = [
@@ -83,12 +84,12 @@ class Campaign(models.Model):
     hero_show_text_overlay = models.BooleanField(default=True, help_text="Display text overlay, title, countdown & CTA on top of promotional hero media")
     
     hero_desktop_media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES, default='IMAGE', help_text="Desktop Hero Media Type (Photo or Video)")
-    hero_desktop_image = models.ImageField(upload_to='campaigns/hero_desktop/', blank=True, null=True, help_text="Promotional Hero graphic for Desktop (Recommended: 1920x960 px)")
-    hero_desktop_video = models.FileField(upload_to='campaigns/hero_desktop_videos/', blank=True, null=True, help_text="Promotional Hero video for Desktop (MP4 format)")
+    hero_desktop_image = models.ImageField(upload_to=SafeUploadPath('campaigns/hero_desktop'), max_length=255, blank=True, null=True, help_text="Promotional Hero graphic for Desktop (Recommended: 1920x960 px)", validators=[validate_image_upload])
+    hero_desktop_video = models.FileField(upload_to=SafeUploadPath('campaigns/hero_desktop_videos'), max_length=255, blank=True, null=True, help_text="Promotional Hero video for Desktop (MP4 format)", validators=[validate_video_upload])
     
     hero_mobile_media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES, default='IMAGE', help_text="Mobile Hero Media Type (Photo or Video)")
-    hero_mobile_image = models.ImageField(upload_to='campaigns/hero_mobile/', blank=True, null=True, help_text="Promotional Hero graphic for Mobile (Recommended: 1080x1350 px)")
-    hero_mobile_video = models.FileField(upload_to='campaigns/hero_mobile_videos/', blank=True, null=True, help_text="Promotional Hero video for Mobile (MP4 format)")
+    hero_mobile_image = models.ImageField(upload_to=SafeUploadPath('campaigns/hero_mobile'), max_length=255, blank=True, null=True, help_text="Promotional Hero graphic for Mobile (Recommended: 1080x1350 px)", validators=[validate_image_upload])
+    hero_mobile_video = models.FileField(upload_to=SafeUploadPath('campaigns/hero_mobile_videos'), max_length=255, blank=True, null=True, help_text="Promotional Hero video for Mobile (MP4 format)", validators=[validate_video_upload])
     
     # --- Product & Category Scope ---
     featured_products = models.ManyToManyField(Product, blank=True, related_name="campaign_promotions", help_text="Products featured in this festival campaign")

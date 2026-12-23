@@ -7,7 +7,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 # --- Security settings ---
 SECRET_KEY = config('DJANGO_SECRET_KEY', default='django-insecure-your-secret-key-here')
-DEBUG = config('DEBUG', default=True, cast=bool)
+DEBUG = config('DEBUG', default=False, cast=bool)
 
 
 ALLOWED_HOSTS = ['aashutoshjewellers.in', 'www.aashutoshjewellers.in', 'localhost', '127.0.0.1']
@@ -51,10 +51,8 @@ ACCOUNT_LOGOUT_REDIRECT_URL = '/'
 
 # Additional allauth settings for easier testing and seamless Google login
 ACCOUNT_EMAIL_VERIFICATION = 'none'
-ACCOUNT_AUTHENTICATION_METHOD = 'username_email'
-ACCOUNT_EMAIL_REQUIRED = True
-ACCOUNT_USERNAME_REQUIRED = False  # Don't require username for signup
-ACCOUNT_SIGNUP_PASSWORD_ENTER_TWICE = False  # Don't ask for password twice
+ACCOUNT_LOGIN_METHODS = {'username', 'email'}
+ACCOUNT_SIGNUP_FIELDS = ['email*', 'password1*']
 SOCIALACCOUNT_EMAIL_VERIFICATION = 'none'
 SOCIALACCOUNT_AUTO_SIGNUP = True  # Auto-signup with social accounts
 SOCIALACCOUNT_EMAIL_REQUIRED = True  # Email is required from social provider
@@ -156,6 +154,10 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'  # for production (collectstatic)
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# --- File upload memory & size limits ---
+DATA_UPLOAD_MAX_MEMORY_SIZE = 26214400  # 25 MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10 MB
 
 # --- Default primary key field type ---
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

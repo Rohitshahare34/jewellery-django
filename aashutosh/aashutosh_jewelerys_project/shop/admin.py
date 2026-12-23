@@ -1,7 +1,10 @@
 # shop/admin.py
+from django import forms
 from django.contrib import admin
 from django.contrib.admin.models import LogEntry
+from django.forms.models import BaseInlineFormSet
 from django.utils.html import format_html
+from .upload_utils import MAX_AGGREGATE_PRODUCT_MEDIA_BYTES, MAX_AGGREGATE_PRODUCT_MEDIA_MB
 from .models import (
     Category,
     SubCategory,
@@ -57,6 +60,7 @@ class CategoryAdmin(admin.ModelAdmin):
 @admin.register(SubCategory)
 class SubCategoryAdmin(admin.ModelAdmin):
     list_display = ('name', 'category', 'is_featured', 'sort_order', 'image_preview')
+    list_select_related = ('category',)
     search_fields = ('name', 'category__name')
     list_filter = ('category', 'is_featured')
     list_editable = ('is_featured', 'sort_order')
@@ -75,32 +79,28 @@ class SubCategoryAdmin(admin.ModelAdmin):
 # -----------------------------
 # PRODUCT IMAGE INLINE
 # -----------------------------
-class ProductImageInline(admin.TabularInline):
-    """Inline for adding multiple images to a Product."""
-    model = ProductImage
-    extra = 3
-    fields = ('image', 'image_preview')
-    readonly_fields = ('image_preview',)
+class ProductImageInlineFormSet(BaseInlineFormSet):
+    """Prevent oversized aggregate multi-image uploads on a single product save."""
 
-    def image_preview(self, obj):
-        if obj.image:
-            return format_html(
-                '<img src="{}" width="60" height="60" style="border-radius:5px; object-fit:cover;" />',
-                obj.image.url
+    def clean(self):
+        super().clean()
+        total_bytes = 0
+        for form in self.forms:
+            if not hasattr(form, 'cleaned_data') or form.cleaned_data.get('DELETE'):
+                continue
+            img = form.cleaned_data.get('image')
+            if img and hasattr(img, 'content_type'):
+                total_bytes += getattr(img, 'size', 0) or 0
+        if total_bytes > MAX_AGGREGATE_PRODUCT_MEDIA_BYTES:
+            raise forms.ValidationError(
+                f"Combined gallery upload size exceeds the {MAX_AGGREGATE_PRODUCT_MEDIA_MB} MB limit per save."
             )
-        return "No Image"
-
-    image_preview.short_description = "Preview"
 
 
-# -----------------------------
-# PRODUCT ADMIN
-# -----------------------------
-# PRODUCT IMAGE INLINE
-# -----------------------------
 class ProductImageInline(admin.TabularInline):
     """Inline for adding multiple images to Product."""
     model = ProductImage
+    formset = ProductImageInlineFormSet
     extra = 3
     fields = ('image', 'alt_text', 'image_preview')
     readonly_fields = ('image_preview',)
@@ -116,16 +116,30 @@ class ProductImageInline(admin.TabularInline):
     image_preview.short_description = "Preview"
 
 
+class ProductAdminForm(forms.ModelForm):
+    class Meta:
+        model = Product
+        fields = '__all__'
+
+    def clean_name(self):
+        name = (self.cleaned_data.get('name') or '').strip()
+        if not name:
+            raise forms.ValidationError("Product name is required.")
+        return name
+
+
 # -----------------------------
 # PRODUCT ADMIN
 # -----------------------------
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
+    form = ProductAdminForm
     list_display = (
         'name', 'subcategory', 'get_category', 'metal_type', 
         'display_purity', 'price', 'is_manual_price', 'is_featured', 'badge', 
         'stone_type', 'in_stock', 'image_preview'
     )
+    list_select_related = ('subcategory', 'subcategory__category')
     search_fields = (
         'name', 
         'subcategory__name', 
@@ -160,16 +174,14 @@ class ProductAdmin(admin.ModelAdmin):
             ),
         }),
         ('Price Breakdown', {
-            'fields': ('is_manual_price', 'gold_value', 'stone_value', 'making_per_gram', 'making_charges', 'gst', 'total_price', 'price'),
+            'fields': (
+                'is_manual_price', 'gold_value', 'silver_value', 'platinum_value',
+                'stone_value', 'making_per_gram', 'making_charges', 'gst',
+                'total_price', 'price',
+            ),
             'classes': ('collapse',),
         }),
     )
-
-    # ✅ Automatically assign category when saving Product
-    def save_model(self, request, obj, form, change):
-        if obj.subcategory and hasattr(obj.subcategory, 'category'):
-            obj.category = obj.subcategory.category
-        super().save_model(request, obj, form, change)
 
     # ✅ Show category column in admin list
     def get_category(self, obj):
@@ -181,7 +193,9 @@ class ProductAdmin(admin.ModelAdmin):
         if obj.metal_type == 'GOLD':
             return obj.gold_purity or "-"
         elif obj.metal_type == 'SILVER':
-            return obj.silver_purity or "-"
+            return obj.get_silver_purity_display() if obj.silver_purity else "-"
+        elif obj.metal_type == 'PLATINUM':
+            return obj.get_platinum_purity_display() if obj.platinum_purity else "-"
         return "-"
     display_purity.short_description = "Purity"
 
@@ -313,6 +327,7 @@ class PopupMessageAdmin(admin.ModelAdmin):
 @admin.register(Wishlist)
 class WishlistAdmin(admin.ModelAdmin):
     list_display = ('user', 'product', 'created_at', 'added_time')
+    list_select_related = ('user', 'product')
     list_filter = ('created_at', 'user')
     search_fields = ('user__username', 'product__name')
     readonly_fields = ('created_at',)

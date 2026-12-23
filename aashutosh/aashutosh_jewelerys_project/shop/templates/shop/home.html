@@ -1171,7 +1171,7 @@
 
 
 <!-- ===== Today's Rates & Calculator Section ===== -->
-<section class="py-5 bg-white border-bottom rates-calculator-section">
+<section id="home-calculator-section" class="py-5 bg-white border-bottom rates-calculator-section">
   <div class="container">
     <div class="row g-4">
       <!-- Left Column: Today's Rates -->
@@ -2519,6 +2519,16 @@ document.addEventListener('DOMContentLoaded', function() {
                             }
                         }
                         
+                        const escapeHtml = (val) => {
+                            const div = document.createElement('div');
+                            div.textContent = val == null ? '' : String(val);
+                            return div.innerHTML;
+                        };
+                        const safeName = escapeHtml(data.testimonial.name);
+                        const safeMessage = escapeHtml(data.testimonial.message);
+                        const safeDesignation = escapeHtml(data.testimonial.designation);
+                        const safeImgUrl = data.testimonial.image_url ? escapeHtml(data.testimonial.image_url) : '';
+
                         const newCard = `
                           <div class="col-lg-3 col-md-6 col-12 d-flex">
                             <div class="testimonial-card-wrapper w-100 d-flex flex-column">
@@ -2528,17 +2538,17 @@ document.addEventListener('DOMContentLoaded', function() {
                                 <div class="testimonial-quote-box">
                                   <i class="fas fa-quote-left"></i>
                                 </div>
-                                ${data.testimonial.image_url ? `
+                                ${safeImgUrl ? `
                                 <div class="testimonial-img-wrapper" style="margin: -30px -24px 15px -24px; height: 180px; overflow: hidden; border-top-left-radius: 17px; border-top-right-radius: 17px; position: relative;">
-                                  <img src="${data.testimonial.image_url}" class="w-100 h-100 testimonial-upload-img" style="object-fit: cover; cursor: pointer;" onclick="viewTestimonialImage('${data.testimonial.image_url}')" alt="Review Image">
+                                  <img src="${safeImgUrl}" class="w-100 h-100 testimonial-upload-img" style="object-fit: cover; cursor: pointer;" onclick="viewTestimonialImage('${safeImgUrl}')" alt="Review Image">
                                 </div>
                                 ` : ''}
-                                <div class="text-start text-warning mb-2" style="font-size: 0.85rem; ${!data.testimonial.image_url ? 'margin-top: 10px;' : ''}">
+                                <div class="text-start text-warning mb-2" style="font-size: 0.85rem; ${!safeImgUrl ? 'margin-top: 10px;' : ''}">
                                   ${starsHtml}
                                 </div>
-                                <p class="testimonial-text flex-grow-1">${data.testimonial.message}</p>
-                                <h6 class="testimonial-author mt-3 mb-0">${data.testimonial.name}</h6>
-                                <small class="text-muted text-end block mt-1" style="font-size: 0.8rem;">${data.testimonial.designation}</small>
+                                <p class="testimonial-text flex-grow-1">${safeMessage}</p>
+                                <h6 class="testimonial-author mt-3 mb-0">${safeName}</h6>
+                                <small class="text-muted text-end block mt-1" style="font-size: 0.8rem;">${safeDesignation}</small>
                               </div>
                             </div>
                           </div>
